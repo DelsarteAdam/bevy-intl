@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-07
+
+### Added
+
+- `I18nPartial::t_with_plural_args(key, count, args)`: picks the plural form from `count` like `t_with_plural`, then replaces every named placeholder like `t_with_args` (`"{{count}} files in {{folder}}"`). `t_with_plural` is now this method without args.
+
 ## [0.4.0] - 2026-11-10
 
 ### Added

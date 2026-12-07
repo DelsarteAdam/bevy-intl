@@ -147,6 +147,9 @@ fn translation_system(i18n: Res<I18n>) {
     // Plural
     let _ = t.t_with_plural("apples", 5);
 
+    // Plural + named placeholders: the form follows `count`
+    let _ = t.t_with_plural_args("files", 3, i18n_args!{ folder = "saves" });
+
     // Gender (single-axis)
     let _ = t.t_with_gender("farewell", "female");
 

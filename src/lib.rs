@@ -974,37 +974,58 @@ impl I18nPartial<'_> {
     /// # }
     /// ```
     pub fn t_with_plural(&self, key: &str, count: usize) -> String {
-        // 1. Try exact count first (e.g., "0", "1", "2"...) — most specific.
-        let count_str = count.to_string();
-        if let Some(template) = self.get_nested_value(key, &count_str) {
-            return replace_named_placeholders(&template, &[("count", &count)]);
-        }
+        self.t_with_plural_args(key, count, &[])
+    }
 
-        // 2. Try the plural category for the active language. The category is
-        //    resolved through CLDR rules when an `I18n` was provided to this
-        //    `I18nPartial` (default path); otherwise the basic anglo-centric
-        //    fallback below applies.
+    /// Gets a pluralized translation, then replaces **named** placeholders.
+    ///
+    /// The form is picked from `count` exactly like
+    /// [`t_with_plural`](Self::t_with_plural) (exact count, then the CLDR
+    /// category of the active language, then `"one"` / `"other"`). `{{count}}`
+    /// is replaced by `count`, and every other `{{name}}` by its value in
+    /// `args`, like [`t_with_args`](Self::t_with_args). An `args` entry named
+    /// `count` wins over `count` itself.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// # use bevy::prelude::*;
+    /// # use bevy_intl::{ I18n, i18n_args };
+    /// # fn example(i18n: Res<I18n>) {
+    /// // JSON: "files": { "one": "{{count}} file in {{folder}}", "other": "{{count}} files in {{folder}}" }
+    /// let text = i18n.translation("ui").t_with_plural_args("files", 3, i18n_args!{ folder = "saves" });
+    /// // Result: "3 files in saves"
+    /// # }
+    /// ```
+    pub fn t_with_plural_args(&self, key: &str, count: usize, args: &[(&str, &dyn ToString)]) -> String {
+        let Some(template) = self.plural_template(key, count) else {
+            warn_once("plural", key, || {
+                format!("plural translation '{}' not found for count {}", key, count)
+            });
+            return "Missing plural translation".to_string();
+        };
+        let mut all: Vec<(&str, &dyn ToString)> = args.to_vec();
+        if !args.iter().any(|(name, _)| *name == "count") {
+            all.push(("count", &count));
+        }
+        replace_named_placeholders(&template, &all)
+    }
+
+    /// The plural form of `key` for `count`, with its placeholders untouched.
+    /// Priority: exact count ("0", "1"…), the plural category of the active
+    /// language, the basic English "one" / "other", then "many".
+    fn plural_template(&self, key: &str, count: usize) -> Option<String> {
+        if let Some(template) = self.get_nested_value(key, &count.to_string()) {
+            return Some(template);
+        }
         if let Some(category) = self.plural_category(count) {
             if let Some(template) = self.get_nested_value(key, category) {
-                return replace_named_placeholders(&template, &[("count", &count)]);
+                return Some(template);
             }
         }
-
-        // 3. Fallback to basic English rules ("one" / "other").
         let basic_key = if count == 1 { "one" } else { "other" };
-        if let Some(template) = self.get_nested_value(key, basic_key) {
-            return replace_named_placeholders(&template, &[("count", &count)]);
-        }
-
-        // 4. Last resort: "many".
-        if let Some(template) = self.get_nested_value(key, "many") {
-            return replace_named_placeholders(&template, &[("count", &count)]);
-        }
-
-        warn_once("plural", key, || {
-            format!("plural translation '{}' not found for count {}", key, count)
-        });
-        "Missing plural translation".to_string()
+        self.get_nested_value(key, basic_key)
+            .or_else(|| self.get_nested_value(key, "many"))
     }
 
     /// Resolve a plural category for `count` in the active language using
@@ -1556,6 +1577,36 @@ mod tests {
 
         // Exact-count beats CLDR.
         assert_eq!(t.t_with_plural("free", 0), "Brak");
+    }
+
+    #[test]
+    fn t_with_plural_args_picks_the_form_and_fills_every_placeholder() {
+        let sections = make_section(&[(
+            "files",
+            SectionValue::Map(
+                [
+                    ("one".into(), "{{count}} plik w {{folder}}".into()),
+                    ("few".into(), "{{count}} pliki w {{folder}}".into()),
+                    ("many".into(), "{{count}} plików w {{folder}}".into()),
+                ]
+                    .into_iter()
+                    .collect()
+            ),
+        )]);
+        let mut files = FileMap::new();
+        files.insert("ui".into(), sections);
+        let mut langs = LangMap::new();
+        langs.insert("pl".into(), files);
+        let i18n = make_i18n("pl", "pl", langs);
+        let t = i18n.translation("ui");
+
+        assert_eq!(t.t_with_plural_args("files", 1, i18n_args! { folder = "saves" }), "1 plik w saves");
+        assert_eq!(t.t_with_plural_args("files", 3, i18n_args! { folder = "saves" }), "3 pliki w saves");
+        assert_eq!(t.t_with_plural_args("files", 5, i18n_args! { folder = "saves" }), "5 plików w saves");
+        // A `count` in `args` wins: the form follows one number, the text shows another.
+        assert_eq!(t.t_with_plural_args("files", 5, i18n_args! { count = "5+", folder = "a" }), "5+ plików w a");
+        // Without args it is `t_with_plural`.
+        assert_eq!(t.t_with_plural("files", 2), "2 pliki w {{folder}}");
     }
 
     #[test]
