@@ -34,3 +34,9 @@ tempfile = "3"
 tracing-test = "0.2"
 pretty_assertions = "1"
 
+# Enough for panic backtraces with file and line, without the full debugger
+# info that makes `target/` weigh tens of gigabytes. Only applies when building
+# this crate itself (tests, examples): crates that depend on it use their own.
+[profile.dev]
+debug = "line-tables-only"
+
