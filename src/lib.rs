@@ -11,6 +11,7 @@
 //! - **Gender Support**: Gendered translations
 //! - **Placeholders**: Dynamic text replacement
 //! - **Fallback System**: Automatic fallback to default language
+//! - **Test Language**: the `pseudo` feature shows where a UI breaks once translated
 //!
 //! ## Quick Start
 //!
@@ -55,8 +56,12 @@ use bevy::prelude::*;
 
 mod components;
 mod locales;
+#[cfg(feature = "pseudo")]
+mod pseudo;
 
 pub use components::{ I18nMode, I18nText, LanguageChanged, update_i18n_text };
+#[cfg(feature = "pseudo")]
+pub use pseudo::{ LANG_VAR, PSEUDO_LANG, PseudoConfig };
 
 use serde::Deserialize;
 use std::collections::{ HashMap, HashSet };
@@ -131,6 +136,9 @@ pub struct I18nConfig {
     /// Useful to disable when intentionally using non-standard locale codes
     /// (e.g. "test", "debug", custom dialects).
     pub warn_unknown_locales: bool,
+    /// What the `pseudo` test language does to the texts (feature `pseudo`).
+    #[cfg(feature = "pseudo")]
+    pub pseudo: PseudoConfig,
 }
 
 impl Default for I18nConfig {
@@ -141,6 +149,8 @@ impl Default for I18nConfig {
             default_lang: "en".to_string(),
             fallback_lang: "en".to_string(),
             warn_unknown_locales: true,
+            #[cfg(feature = "pseudo")]
+            pseudo: PseudoConfig::default(),
         }
     }
 }
@@ -190,6 +200,8 @@ impl Plugin for I18nPlugin {
             .init_resource::<I18n>()
             .add_message::<LanguageChanged>()
             .add_systems(Update, update_i18n_text);
+        #[cfg(feature = "pseudo")]
+        app.add_systems(Update, pseudo::stretch_lines.after(update_i18n_text));
     }
 }
 
@@ -272,6 +284,9 @@ pub struct I18n {
     /// resolved (custom dialects, unknown codes) are absent from this map and
     /// fall back to anglo-centric defaults inside `t_with_plural`.
     plural_rules: HashMap<String, PluralRules>,
+    /// Forced by [`LANG_VAR`]: `set_lang` no longer changes it.
+    #[cfg(feature = "pseudo")]
+    forced: bool,
 }
 
 impl FromWorld for I18n {
@@ -284,6 +299,15 @@ impl FromWorld for I18n {
             load_filesystem_translations(&config.messages_folder)
         };
 
+        let i18n = Self::from_translations(translations, locale_folders_list, &config);
+        #[cfg(feature = "pseudo")]
+        let i18n = i18n.forced_to(std::env::var(LANG_VAR).ok().as_deref());
+        i18n
+    }
+}
+
+impl I18n {
+    fn from_translations(translations: Translations, locale_folders_list: Vec<String>, config: &I18nConfig) -> Self {
         if config.warn_unknown_locales {
             for locale in &locale_folders_list {
                 if !locale_exists_as_international_standard(locale) {
@@ -292,30 +316,74 @@ impl FromWorld for I18n {
             }
         }
 
-        if !locale_folders_list.contains(&config.default_lang) {
-            warn!(
-                "Default language '{}' not found in loaded translations (available: {:?})",
-                config.default_lang,
-                locale_folders_list
-            );
-        }
-        if !locale_folders_list.contains(&config.fallback_lang) {
-            warn!(
-                "Fallback language '{}' not found in loaded translations (available: {:?})",
-                config.fallback_lang,
-                locale_folders_list
-            );
-        }
-
         let plural_rules = build_plural_rules(&locale_folders_list);
-
-        Self {
-            current_lang: config.default_lang,
-            fallback_lang: config.fallback_lang,
+        let i18n = Self {
+            current_lang: config.default_lang.clone(),
+            fallback_lang: config.fallback_lang.clone(),
             translations,
             locale_folders_list,
             plural_rules,
+            #[cfg(feature = "pseudo")]
+            forced: false,
+        };
+        #[cfg(feature = "pseudo")]
+        let i18n = i18n.with_pseudo(&config.pseudo);
+
+        if !i18n.is_loaded(&config.default_lang) {
+            warn!(
+                "Default language '{}' not found in loaded translations (available: {:?})",
+                config.default_lang,
+                i18n.locale_folders_list
+            );
         }
+        if !i18n.is_loaded(&config.fallback_lang) {
+            warn!(
+                "Fallback language '{}' not found in loaded translations (available: {:?})",
+                config.fallback_lang,
+                i18n.locale_folders_list
+            );
+        }
+        i18n
+    }
+
+    /// Whether `locale` can be shown: a folder of translations, or `pseudo`.
+    fn is_loaded(&self, locale: &str) -> bool {
+        self.translations.langs.contains_key(locale)
+    }
+
+    /// Adds the `pseudo` language, out of [`available_languages`](Self::available_languages):
+    /// it must not end up in the menu of a game.
+    #[cfg(feature = "pseudo")]
+    fn with_pseudo(mut self, config: &PseudoConfig) -> Self {
+        if self.is_loaded(PSEUDO_LANG) {
+            warn!("the folder '{}' is kept: no test language", PSEUDO_LANG);
+            return self;
+        }
+        let texts = pseudo::build(&self.translations.langs, &self.fallback_lang, config);
+        self.translations.langs.insert(PSEUDO_LANG.to_string(), texts);
+        self
+    }
+
+    /// Shows `lang` whatever the game asks for after, if it is loaded.
+    #[cfg(feature = "pseudo")]
+    fn forced_to(mut self, lang: Option<&str>) -> Self {
+        let Some(lang) = lang.filter(|lang| !lang.is_empty()) else {
+            return self;
+        };
+        match self.try_set_lang(lang) {
+            Ok(()) => {
+                info!("{} is set: the texts stay in '{}', whatever `set_lang` asks for", LANG_VAR, lang);
+                self.forced = true;
+            }
+            Err(e) => warn!("{}: {}", LANG_VAR, e),
+        }
+        self
+    }
+
+    #[cfg(all(test, feature = "pseudo"))]
+    fn for_test(langs: LangMap, config: &I18nConfig) -> Self {
+        let (translations, locales) = build_translations(langs);
+        Self::from_translations(translations, locales, config)
     }
 }
 
@@ -324,7 +392,7 @@ fn build_plural_rules(locales: &[String]) -> HashMap<String, PluralRules> {
     for lang in locales {
         match lang.parse::<LanguageIdentifier>() {
             Ok(langid) =>
-                match PluralRules::create(langid, PluralRuleType::CARDINAL) {
+                match plural_rules_for(langid) {
                     Ok(rules) => {
                         map.insert(lang.clone(), rules);
                     }
@@ -334,6 +402,17 @@ fn build_plural_rules(locales: &[String]) -> HashMap<String, PluralRules> {
         }
     }
     map
+}
+
+/// The rules of a locale, or of its language alone: `pt-BR` and `zh-CN` have
+/// none of their own, and follow `pt` and `zh`.
+fn plural_rules_for(mut langid: LanguageIdentifier) -> Result<PluralRules, &'static str> {
+    PluralRules::create(langid.clone(), PluralRuleType::CARDINAL).or_else(|_| {
+        langid.script = None;
+        langid.region = None;
+        langid.clear_variants();
+        PluralRules::create(langid, PluralRuleType::CARDINAL)
+    })
 }
 
 fn cldr_category_to_str(cat: PluralCategory) -> &'static str {
@@ -755,8 +834,12 @@ impl I18n {
     /// the locale is not part of the loaded translations. The current language
     /// is left unchanged on error.
     pub fn try_set_lang(&mut self, locale: &str) -> Result<(), I18nError> {
-        if !self.locale_folders_list.iter().any(|l| l == locale) {
+        if !self.is_loaded(locale) {
             return Err(I18nError::LocaleNotFound(locale.to_string()));
+        }
+        #[cfg(feature = "pseudo")]
+        if self.forced {
+            return Ok(());
         }
         self.current_lang = locale.to_string();
         Ok(())
@@ -1281,7 +1364,14 @@ fn basic_plural_category(count: usize) -> &'static str {
 /// Uses the built-in LOCALES list to validate locale codes against
 /// international standards (ISO 639-1, ISO 3166-1, etc.).
 fn locale_exists_as_international_standard(locale: &str) -> bool {
-    LOCALES.binary_search(&locale).is_ok()
+    if LOCALES.binary_search(&locale).is_ok() {
+        return true;
+    }
+    // A known language with a region the list does not pair it with: `zh-CN`
+    // is listed as `zh-Hans-CN`.
+    locale
+        .parse::<LanguageIdentifier>()
+        .is_ok_and(|id| id.region.is_some() && LOCALES.binary_search(&id.language.as_str()).is_ok())
 }
 
 // ---------- Tests ----------
@@ -1307,6 +1397,59 @@ mod tests {
             translations: Translations { langs },
             locale_folders_list,
             plural_rules,
+            #[cfg(feature = "pseudo")]
+            forced: false,
+        }
+    }
+
+    // --- Locales with a region ---
+
+    #[test]
+    fn a_region_follows_the_rules_of_its_language() {
+        let rules = build_plural_rules(&["pt-BR".into(), "zh-CN".into(), "zh-Hant-TW".into(), "pt-PT".into()]);
+        assert_eq!(rules.len(), 4);
+        // Brazilian Portuguese counts 0 as one; Chinese has a single form.
+        assert_eq!(rules["pt-BR"].select(0), Ok(PluralCategory::ONE));
+        assert_eq!(rules["zh-CN"].select(1), Ok(PluralCategory::OTHER));
+        assert!(locale_exists_as_international_standard("pt-BR"));
+        assert!(locale_exists_as_international_standard("zh-CN"));
+        assert!(!locale_exists_as_international_standard("pirate"));
+        assert!(!locale_exists_as_international_standard("xx-FR"));
+    }
+
+    // --- The test language ---
+
+    #[cfg(feature = "pseudo")]
+    fn pseudo_fixture() -> I18n {
+        let mut langs = single_lang("en", "ui", make_section(&[("go", SectionValue::Text("Go".into()))]));
+        langs.extend(single_lang("fr", "ui", make_section(&[("go", SectionValue::Text("Partir".into()))])));
+        I18n::for_test(langs, &I18nConfig::default())
+    }
+
+    #[cfg(feature = "pseudo")]
+    #[test]
+    fn pseudo_is_reachable_but_not_listed() {
+        let mut i18n = pseudo_fixture();
+        assert_eq!(i18n.available_languages(), ["en", "fr"]);
+        assert_eq!(i18n.translation("ui").t("go"), "Go");
+        i18n.try_set_lang(PSEUDO_LANG).unwrap();
+        assert_eq!(i18n.translation("ui").t("go"), "[PÀrtÎr]");
+        i18n.set_lang("fr");
+        assert_eq!(i18n.translation("ui").t("go"), "Partir");
+    }
+
+    #[cfg(feature = "pseudo")]
+    #[test]
+    fn a_forced_language_stays() {
+        let mut i18n = pseudo_fixture().forced_to(Some("pseudo"));
+        assert!(i18n.try_set_lang("fr").is_ok());
+        assert!(i18n.try_set_lang("xx").is_err());
+        assert_eq!(i18n.get_lang(), "pseudo");
+        // Nothing, or a wrong name: the game chooses.
+        for lang in [None, Some(""), Some("xx")] {
+            let mut i18n = pseudo_fixture().forced_to(lang);
+            i18n.set_lang("fr");
+            assert_eq!(i18n.get_lang(), "fr");
         }
     }
 

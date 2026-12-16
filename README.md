@@ -14,6 +14,7 @@ A pragmatic internationalization (i18n) plugin for [Bevy](https://bevyengine.org
 - **Gendered translations** — single-axis or combined gender × plural via nested JSON.
 - **Reactive UI** — drop an `I18nText` component on an entity and it stays in sync as the language changes.
 - **Fallback language** — automatic fallback when a key is missing.
+- **Test language** — the opt-in `pseudo` language shows, on one screen, where your UI breaks once translated: width, height, hard-coded text.
 
 ---
 
@@ -22,10 +23,10 @@ A pragmatic internationalization (i18n) plugin for [Bevy](https://bevyengine.org
 ```toml
 [dependencies]
 bevy = "0.20"
-bevy-intl = "0.4"
+bevy-intl = "0.5"
 
 # Optional: force bundled translations on every target (e.g. for shipping a single binary)
-# bevy-intl = { version = "0.4", features = ["bundle-only"] }
+# bevy-intl = { version = "0.5", features = ["bundle-only"] }
 ```
 
 ```rust,no_run
@@ -52,7 +53,7 @@ fn main() {
 
 | Bevy   | bevy-intl |
 | ------ | --------- |
-| 0.20.x | `0.4.x`   |
+| 0.20.x | `0.4.x`, `0.5.x` |
 | 0.18.x | `0.3.x`   |
 | 0.17.x | `0.2.2`   |
 | 0.16.x | `0.2.1`   |
@@ -249,6 +250,58 @@ Bevy 0.18 renamed buffered events to *messages*, so `LanguageChanged` derives `M
 
 ---
 
+## Testing your UI: the `pseudo` language
+
+Will your screens hold in every language? Instead of looking at each one in each language, look at them once in `pseudo`, a made-up language where every text is a worst case.
+
+Turn the feature on for development only, and force the language from the command line, with no change to your code:
+
+```toml
+[features]
+dev = ["bevy-intl/pseudo"]
+```
+
+```sh
+BEVY_INTL_LANG=pseudo cargo run --features dev            # Linux, macOS
+$env:BEVY_INTL_LANG = "pseudo"; cargo run --features dev  # PowerShell
+```
+
+`New game` becomes `[NÖÛvÉllÉ pÀrtÎÉ]`:
+
+| Effect | What it does | What it shows |
+| --- | --- | --- |
+| `widen` | Each text is the **widest of its real translations**. With no translation yet, the fallback text is made longer (3× for a short label, 1.3× for a paragraph) | Buttons too narrow, and boxes too low once the text wraps |
+| `accents` | Vowels become accented capitals, `c` becomes `Ç` | Lines that cut the top or the bottom of letters; a font without accents |
+| `brackets` | `[` and `]` around each text | No `]`: the text is cut short. No brackets at all: the text is hard-coded |
+| `line_height_scale` | Stretches the lines of every Bevy text (off by default) | Whether the layout holds if you raise `LineHeight` for some languages |
+
+No single real language does this: over 5,842 short labels of a large app in 11 languages, Russian was the widest for 24 % of them, French 16 %, German 13 %.
+
+`{{placeholders}}`, code between backticks, link targets and `<tags>` are never altered, and every plural or gender form gets the widest text. Each effect can be turned off:
+
+```rust,ignore
+I18nConfig {
+    pseudo: PseudoConfig {
+        line_height_scale: 1.25,                      // also try taller lines
+        ignored_languages: vec!["ja".to_string()],    // no Japanese font yet
+        ignored_keys: vec!["ui/sample".to_string()],  // code, not a text
+        ..Default::default()
+    },
+    ..Default::default()
+}
+```
+
+- `BEVY_INTL_LANG` takes any loaded language, and wins over `set_lang`: your game cannot switch back by itself. Without the variable, `i18n.set_lang("pseudo")` turns it on and off like any language.
+- `pseudo` is never in `available_languages()`, so it cannot end up in your options menu.
+- Without the feature, none of this is compiled, and the variable is not read.
+- **egui and other UIs** get the texts too, but not `line_height_scale`, which acts on Bevy's `LineHeight` component.
+- The default font of Bevy has no accents: they show as boxes. So would French.
+- What it does not show: right-to-left layouts, and the real glyphs of a script your fonts do not have.
+
+Try it: `cargo run --example pseudo --features pseudo`.
+
+---
+
 ## WASM / platform behaviour
 
 | Target  | Default loading                                           |
@@ -259,7 +312,7 @@ Bevy 0.18 renamed buffered events to *messages*, so `LanguageChanged` derives `M
 To force bundled mode on every target — for example, to ship a single binary:
 
 ```toml
-bevy-intl = { version = "0.4", features = ["bundle-only"] }
+bevy-intl = { version = "0.5", features = ["bundle-only"] }
 ```
 
 ### Telling the build where `messages/` is
@@ -272,6 +325,12 @@ BEVY_INTL_MESSAGES_DIR = { value = "messages", relative = true }
 ```
 
 `relative = true` makes the path relative to the folder that contains `.cargo/` (your project root). The build fails with a clear message if the path is not absolute or not a folder. If the variable is unset, nothing is bundled; on WASM or with `bundle-only`, the build then prints a warning. The bundle is rebuilt whenever a file in that folder changes.
+
+---
+
+## Migration 0.4 → 0.5
+
+With the feature `pseudo`, `I18nConfig` has one more field. If you write every field by hand, end with `..Default::default()`.
 
 ---
 

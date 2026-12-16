@@ -47,6 +47,7 @@ fn loads_translations_from_disk_and_resolves_keys() {
         default_lang: "fr".into(),
         fallback_lang: "en".into(),
         warn_unknown_locales: true,
+        ..Default::default()
     }));
 
     let i18n = app.world().resource::<I18n>();
@@ -81,6 +82,7 @@ fn missing_messages_folder_falls_back_to_error_translations() {
         default_lang: "en".into(),
         fallback_lang: "en".into(),
         warn_unknown_locales: false,
+        ..Default::default()
     }));
 
     let i18n = app.world().resource::<I18n>();

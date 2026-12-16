@@ -1,0 +1,9 @@
+{
+    "title": "Réglages",
+    "new_game": "Nouvelle partie",
+    "graphics": "Graphismes",
+    "save": "Enregistrer les modifications",
+    "language": "Langue",
+    "lives": { "one": "{{count}} vie restante", "other": "{{count}} vies restantes" },
+    "help": "Vos modifications sont conservées quand vous quittez."
+}

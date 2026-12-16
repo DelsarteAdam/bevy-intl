@@ -39,6 +39,7 @@ fn i18n_text_updates_on_language_change_and_emits_message() {
         default_lang: "en".into(),
         fallback_lang: "en".into(),
         warn_unknown_locales: false,
+        ..Default::default()
     }));
     app.init_resource::<CapturedLanguageChanges>();
     app.add_systems(Update, capture_language_changes);

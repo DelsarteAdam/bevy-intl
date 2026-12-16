@@ -1,0 +1,10 @@
+{
+    "title": "Settings",
+    "new_game": "New game",
+    "graphics": "Graphics",
+    "save": "Save changes",
+    "language": "Language",
+    "lives": { "one": "{{count}} life left", "other": "{{count}} lives left" },
+    "help": "Your changes are kept when you leave.",
+    "new_text": "Back"
+}

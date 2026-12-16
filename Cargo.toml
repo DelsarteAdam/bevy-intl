@@ -1,6 +1,6 @@
 [package]
 name = "bevy-intl"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
 description = "A custom Bevy plugin for adding translations (i18n) with WASM support, plurals, gender, and reactive UI"
@@ -16,6 +16,8 @@ unused_parens = "allow"
 [features]
 default = []
 bundle-only = []
+# The `pseudo` test language (README, "Testing your UI"). Never in a release.
+pseudo = []
 
 [dependencies]
 bevy = "0.20"
@@ -30,9 +32,15 @@ serde_json = "1"
 anyhow = "1"
 
 [dev-dependencies]
+# The fonts of the system, for the example `pseudo`.
+bevy = { version = "0.20", features = ["system_font_discovery"] }
 tempfile = "3"
 tracing-test = "0.2"
 pretty_assertions = "1"
+
+[[example]]
+name = "pseudo"
+required-features = ["pseudo"]
 
 # Enough for panic backtraces with file and line, without the full debugger
 # info that makes `target/` weigh tens of gigabytes. Only applies when building

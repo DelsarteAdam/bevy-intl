@@ -1,0 +1,9 @@
+{
+    "title": "Einstellungen",
+    "new_game": "Neues Spiel",
+    "graphics": "Grafik",
+    "save": "Änderungen speichern",
+    "language": "Sprache",
+    "lives": { "one": "Noch {{count}} Leben", "other": "Noch {{count}} Leben" },
+    "help": "Ihre Änderungen bleiben beim Verlassen erhalten."
+}

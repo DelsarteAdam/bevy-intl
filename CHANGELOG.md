@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-16
+
+### Added
+
+- **The `pseudo` test language**, behind the new `pseudo` feature (off by default). Each text is the widest of its translations, or the fallback text made longer when there is none, with accented capitals and brackets: one look at a screen shows what breaks once translated. Placeholders, code between backticks, link targets and tags are left alone. It is not in `available_languages()`.
+- `BEVY_INTL_LANG` (with the feature `pseudo`): forces a language at launch, `pseudo` or a real one, whatever `set_lang` asks for.
+- `I18nConfig.pseudo: PseudoConfig` (with the feature `pseudo`): turns each effect on or off, leaves out languages (`ignored_languages`) or texts (`ignored_keys`), and stretches the `LineHeight` of Bevy texts (`line_height_scale`).
+- Example `pseudo`.
+
+### Fixed
+
+- Locales with a region such as `pt-BR` or `zh-CN` had no CLDR plural rules, so they fell back to the anglo-centric ones, with a warning. They now follow the rules of their language (`pt`, `zh`).
+- `zh-CN`, and any known language with a region missing from the built-in list, is no longer reported as an unrecognized locale code.
+
 ## [0.4.1] - 2026-12-07
 
 ### Added
