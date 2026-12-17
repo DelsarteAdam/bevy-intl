@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] - 2026-12-17
+
+### Fixed
+
+- `pseudo`: the brackets, and the words that lengthen a text with no translation, no longer break a Markdown table, image or code block at the start or the end of a text. The brackets go inside the first and last cells of a table, and on their own line next to an image or a code block.
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

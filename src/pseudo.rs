@@ -236,11 +236,14 @@ fn lengthened(text: &str) -> String {
     let wanted = (length as f32 * factor).round() as usize;
     let mut out = text.to_string();
     let mut now = length;
+    // Glued to a table or an image, the words would break it.
+    let last = last_line(text);
+    let mut gap = if is_row(last) || is_alone(last) { "\n\n" } else { " " };
     for word in FILLER.iter().cycle() {
         if now >= wanted {
             break;
         }
-        out.push(' ');
+        out.push_str(std::mem::replace(&mut gap, " "));
         out.push_str(word);
         now += word.len() + 1;
     }
@@ -253,8 +256,54 @@ static LITERAL_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)\{\{.*?\}\}|```.*?```|`[^`]*`|\]\([^)]*\)|</?[A-Za-z][^<>]*>|https?://\S+|\\[a-z]").unwrap()
 });
 
-/// A Markdown mark that only counts at the start of a line.
-static MARK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\s+|#{1,6} |> |[-*] |\d+\. )*").unwrap());
+/// A Markdown mark that only counts at the start of a line; `|` opens the row
+/// of a table.
+static MARK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\s+|#{1,6} |> |[-*] |\d+\. |\|)*").unwrap());
+
+/// A Markdown image with nothing else on its line.
+static IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^!\[[^\]]*\]\([^)]*\)$").unwrap());
+
+/// A line that must stay alone to count: an image, the fence of a code block,
+/// the line under the headers of a table.
+fn is_alone(line: &str) -> bool {
+    let ruler = line.starts_with('|') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '));
+    ruler || line.starts_with("```") || IMAGE_RE.is_match(line)
+}
+
+/// A row of a Markdown table.
+fn is_row(line: &str) -> bool {
+    line.len() > 1 && line.starts_with('|') && line.ends_with('|')
+}
+
+fn last_line(text: &str) -> &str {
+    text.trim_end().lines().last().unwrap_or("").trim()
+}
+
+/// `[` and `]` around a text, where they leave its Markdown standing: inside
+/// the first and last cells of a table, on their own line next to an image or
+/// a block of code.
+fn bracketed(text: &str) -> String {
+    let end = text.trim_end().len();
+    let last = last_line(text);
+    let (close, closing) = if is_alone(last) {
+        (end, "\n]")
+    } else if is_row(last) {
+        (text[..end - 1].trim_end().len(), "]")
+    } else {
+        (end, "]")
+    };
+    let first = text.trim_start();
+    let (open, opening) = if is_alone(first.lines().next().unwrap_or("").trim_end()) {
+        (text.len() - first.len(), "[\n")
+    } else {
+        (MARK_RE.find(text).map_or(0, |mark| mark.end()), "[")
+    };
+    let mut out = text.to_string();
+    // The end first: it does not move the start.
+    out.insert_str(close, closing);
+    out.insert_str(open, opening);
+    out
+}
 
 /// The accents and the brackets. A text without a letter (`.`, `{{count}}`,
 /// `1/2`) is data more than text: it stays as it is.
@@ -274,12 +323,7 @@ fn decorated(text: &str, config: &PseudoConfig) -> String {
     if !letters {
         return text.to_string();
     }
-    if config.brackets {
-        let start = MARK_RE.find(&out).map_or(0, |mark| mark.end());
-        out.insert(start, '[');
-        out.insert(out.trim_end().len(), ']');
-    }
-    out
+    if config.brackets { bracketed(&out) } else { out }
 }
 
 /// The tallest usual form of a letter. Only Latin-1 and basic Cyrillic: nearly
@@ -416,6 +460,9 @@ mod tests {
         assert_eq!(text(&pseudo, "play"), "Play one two");
         assert_eq!(text(&pseudo, "dot"), ".");
         assert!(text(&pseudo, "hi").starts_with("Hi {{name}} one"));
+        // Never glued to a table or an image.
+        assert_eq!(lengthened("| a | b |"), "| a | b |\n\none two three four");
+        assert!(lengthened("cat\n![](a/b)").starts_with("cat\n![](a/b)\n\none"));
         let long = "word ".repeat(30);
         assert!(lengthened(&long).len() < long.len() * 14 / 10);
     }
@@ -471,7 +518,12 @@ mod tests {
             ("Hi {{name}}, use `len(a)`", "[HÎ {{name}}, ÛsÉ `len(a)`]"),
             ("![cat](img/cat.png) ok", "[![ÇÀt](img/cat.png) Ök]"),
             ("<b>bold</b>", "[<b>bÖld</b>]"),
-            ("```\ncode\n```\ntext", "[```\ncode\n```\ntÉxt]"),
+            ("```\ncode\n```\ntext", "[\n```\ncode\n```\ntÉxt]"),
+            ("text\n```\ncode\n```", "[tÉxt\n```\ncode\n```\n]"),
+            ("![](a/b)\ntext", "[\n![](a/b)\ntÉxt]"),
+            ("text\n![](a/b)\n", "[tÉxt\n![](a/b)\n]\n"),
+            ("| A | B |\n|---|---|\n| x | `6` |", "| [À | B |\n|---|---|\n| x | `6`] |"),
+            ("| | B |\n|---|---|\n| x | y |\n\nEnd", "| | [B |\n|---|---|\n| x | Ý |\n\nÉnd]"),
             ("## Title", "## [TÎtlÉ]"),
             ("- one\n", "- [ÖnÉ]\n"),
             // Data, not text.
