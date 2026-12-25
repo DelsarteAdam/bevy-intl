@@ -151,6 +151,9 @@ fn translation_system(i18n: Res<I18n>) {
     // Plural + named placeholders: the form follows `count`
     let _ = t.t_with_plural_args("files", 3, i18n_args!{ folder = "saves" });
 
+    // The same for a number with decimals (Polish: 2 -> "few", 1.4 -> "other")
+    let _ = t.t_with_plural_decimal("times", 1.4, i18n_args!{ count = "1,4" });
+
     // Gender (single-axis)
     let _ = t.t_with_gender("farewell", "female");
 

@@ -1081,7 +1081,43 @@ impl I18nPartial<'_> {
     /// # }
     /// ```
     pub fn t_with_plural_args(&self, key: &str, count: usize, args: &[(&str, &dyn ToString)]) -> String {
-        let Some(template) = self.plural_template(key, count) else {
+        self.fill_plural(key, &count.to_string(), self.plural_category(count), args)
+    }
+
+    /// Like [`t_with_plural_args`](Self::t_with_plural_args), for a count that
+    /// may have decimals: the form follows the CLDR rules for decimals, which
+    /// are not those of a rounded count. In Polish, `2` takes `"few"` but
+    /// `1.4` takes `"other"`.
+    ///
+    /// A whole number (`3.0`) gives the same text as the integer (`3`).
+    /// `{{count}}` is written with a point (`1.4`): to write it another way
+    /// (`1,4`), pass your own `count` in `args`, which wins.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// # use bevy::prelude::*;
+    /// # use bevy_intl::{ I18n, i18n_args };
+    /// # fn example(i18n: Res<I18n>) {
+    /// // pl: "times": { "one": "{{count}} raz", "few": "{{count}} razy", "many": "{{count}} razy", "other": "{{count}} raza" }
+    /// let text = i18n.translation("ui").t_with_plural_decimal("times", 1.4, i18n_args!{ count = "1,4" });
+    /// // Result: "1,4 raza"
+    /// # }
+    /// ```
+    pub fn t_with_plural_decimal(&self, key: &str, count: f64, args: &[(&str, &dyn ToString)]) -> String {
+        self.fill_plural(key, &count.to_string(), self.plural_category_decimal(count), args)
+    }
+
+    /// Finds the plural form of `key` and fills its placeholders. `count` is
+    /// the number as written, `category` its plural category.
+    fn fill_plural(
+        &self,
+        key: &str,
+        count: &str,
+        category: Option<&'static str>,
+        args: &[(&str, &dyn ToString)],
+    ) -> String {
+        let Some(template) = self.plural_template(key, count, category) else {
             warn_once("plural", key, || {
                 format!("plural translation '{}' not found for count {}", key, count)
             });
@@ -1097,16 +1133,16 @@ impl I18nPartial<'_> {
     /// The plural form of `key` for `count`, with its placeholders untouched.
     /// Priority: exact count ("0", "1"…), the plural category of the active
     /// language, the basic English "one" / "other", then "many".
-    fn plural_template(&self, key: &str, count: usize) -> Option<String> {
-        if let Some(template) = self.get_nested_value(key, &count.to_string()) {
+    fn plural_template(&self, key: &str, count: &str, category: Option<&'static str>) -> Option<String> {
+        if let Some(template) = self.get_nested_value(key, count) {
             return Some(template);
         }
-        if let Some(category) = self.plural_category(count) {
+        if let Some(category) = category {
             if let Some(template) = self.get_nested_value(key, category) {
                 return Some(template);
             }
         }
-        let basic_key = if count == 1 { "one" } else { "other" };
+        let basic_key = if count == "1" { "one" } else { "other" };
         self.get_nested_value(key, basic_key)
             .or_else(|| self.get_nested_value(key, "many"))
     }
@@ -1123,6 +1159,23 @@ impl I18nPartial<'_> {
             }
         }
         Some(basic_plural_category(count))
+    }
+
+    /// [`plural_category`](Self::plural_category) for a count that may have
+    /// decimals. Without CLDR rules, a count with decimals is "other".
+    fn plural_category_decimal(&self, count: f64) -> Option<&'static str> {
+        if let Some(rules) = self.plural_rules {
+            match rules.select(count) {
+                Ok(cat) => {
+                    return Some(cldr_category_to_str(cat));
+                }
+                Err(e) => warn!("CLDR plural rule selection failed: {}", e),
+            }
+        }
+        if count >= 0.0 && count.fract() == 0.0 {
+            return Some(basic_plural_category(count as usize));
+        }
+        Some("other")
     }
 
     /// Gets a translation that varies by **both** gender and plural count.
@@ -1750,6 +1803,42 @@ mod tests {
         assert_eq!(t.t_with_plural_args("files", 5, i18n_args! { count = "5+", folder = "a" }), "5+ plików w a");
         // Without args it is `t_with_plural`.
         assert_eq!(t.t_with_plural("files", 2), "2 pliki w {{folder}}");
+    }
+
+    #[test]
+    fn t_with_plural_decimal_follows_the_rules_for_decimals() {
+        let times = |forms: &[(&str, &str)]| {
+            let forms = forms.iter().map(|(form, text)| (form.to_string(), text.to_string())).collect();
+            let mut files = FileMap::new();
+            files.insert("ui".into(), make_section(&[("times", SectionValue::Map(forms))]));
+            files
+        };
+        let make = |lang: &str, forms: &[(&str, &str)]| {
+            let mut langs = LangMap::new();
+            langs.insert(lang.into(), times(forms));
+            make_i18n(lang, lang, langs)
+        };
+
+        let pl = make("pl", &[
+            ("one", "{{count}} raz"),
+            ("few", "{{count}} razy"),
+            ("many", "{{count}} razy"),
+            ("other", "{{count}} raza"),
+        ]);
+        let t = pl.translation("ui");
+        assert_eq!(t.t_with_plural_decimal("times", 1.4, &[]), "1.4 raza");
+        // The same number, written with a comma by the caller.
+        assert_eq!(t.t_with_plural_decimal("times", 1.4, i18n_args! { count = "1,4" }), "1,4 raza");
+        // A whole number is the integer.
+        for count in [0, 1, 2, 5, 22] {
+            assert_eq!(t.t_with_plural_decimal("times", count as f64, &[]), t.t_with_plural("times", count));
+        }
+
+        // French counts 1.4 as a singular, English as a plural.
+        let fr = make("fr", &[("one", "{{count}} caisse"), ("other", "{{count}} caisses")]);
+        assert_eq!(fr.translation("ui").t_with_plural_decimal("times", 1.4, &[]), "1.4 caisse");
+        let en = make("en", &[("one", "{{count}} time"), ("other", "{{count}} times")]);
+        assert_eq!(en.translation("ui").t_with_plural_decimal("times", 1.4, &[]), "1.4 times");
     }
 
     #[test]

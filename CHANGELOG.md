@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.5.2] - 2026-12-25
+
+### Added
+
+- `I18nPartial::t_with_plural_decimal(key, count, args)`: `t_with_plural_args` for a count with decimals (`f64`). The form follows the CLDR rules for decimals: in Polish, `1.4` takes `"other"`, where a count rounded to `2` took `"few"`.
+
 ## [0.5.1] - 2026-12-17
 
 ### Fixed
